@@ -1,0 +1,22 @@
+Vesper Veil 1.0.0 · Ayaori native instrument (preview)
+
+Extract the complete VesperVeil.ayplug folder, including Presets, into an
+Ayaori plugin folder. Do not copy just the DLL or SO. The voice bank and
+still artwork are embedded. Add the parent folder to the Studio plugin
+search paths, rescan, and select Vesper Veil in the instrument picker.
+Approve native modules only if you trust and verified this build.
+
+Play C3–C6 (MIDI 48–84). C0–B0 select syllables for future notes. Example:
+play F#0 then A4 for Pa; G0 then A4 for Wa. B0 alternates Pa/Wa by chord.
+Plain Ah (C0) and Plain Oh (E0) are clean vowels; Accent does not affect
+them. For a stronger consonant, choose Fortis Pa or Fortis Ta and play firmly.
+P/T Accent affects only the [p] or [t] release, not the held vowel.
+F0 is a rounder Oo. Factory presets are in Studio's plugin menu. Double-click
+a knob to reset; Shift-drag for precision. The editor keyboard also previews
+notes; clicking lower on the key increases velocity.
+
+A matching Qt 6.5+ host and editor ABI is needed. A MinGW cross-build is
+not a tested MSVC build. For an MSVC Studio distribution compile the Windows
+target using the same Qt/MSVC ABI. If the editor is incompatible, do not
+force-load it; use Studio's generic controls. This is not a VST/standalone.
+Keep CREDITS.md, COPYRIGHT.md, LICENSE and LICENSES with the distribution.
