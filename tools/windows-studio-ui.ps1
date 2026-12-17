@@ -30,6 +30,7 @@ public static class VesperNative {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int hgt,uint flags);
     [DllImport("user32.dll")] static extern uint SendInput(uint count,Input[] data,int size);
     public static uint Pid(IntPtr h) {uint id; GetWindowThreadProcessId(h,out id);return id;}
+    public static IntPtr FindNamed(string title) {return FindWindowW(null,title);}
     public static bool MouseEvent(uint flags) {
         return SendInput(1,new Input[]{new Input{type=0,mouse=new Mouse{flags=flags}}},Marshal.SizeOf(typeof(Input)))==1;
     }
@@ -100,13 +101,18 @@ function Enter-Value($item,[string]$text) {
     $vp.SetValue($text)
 }
 function Find-Panel {
-    $limit=[Diagnostics.Stopwatch]::StartNew()
-    do {
-        $h=[VesperNative]::FindWindowW($null,'Vesper Veil')
+    # The Qt top-level window exposes an accessibility name that is distinct
+    # from its title bar. Take the real HWND instead of guessing its Qt class.
+    $a=Find-UI '^Vesper Veil soprano choir$' 'Window' 10000
+    if ($a) {
+        $h=[IntPtr]$a.Current.NativeWindowHandle
         if ($h -and [VesperNative]::Pid($h) -eq $proc.Id -and [VesperNative]::IsWindowVisible($h)) { return $h }
-        Start-Sleep -Milliseconds 100
-    } while ($limit.ElapsedMilliseconds -lt 10000)
-    throw 'Studio did not create its native Vesper Veil window.'
+    }
+    # Null has to be passed inside managed code: PowerShell can marshal a null
+    # string argument as an empty class name instead of a native null pointer.
+    $h=[VesperNative]::FindNamed('Vesper Veil')
+    if ($h -and [VesperNative]::Pid($h) -eq $proc.Id -and [VesperNative]::IsWindowVisible($h)) { return $h }
+    throw 'Studio did not expose a visible native Vesper Veil HWND.'
 }
 function Frame-Geometry($panel) {
     $r=New-Object 'VesperNative+Rect'
