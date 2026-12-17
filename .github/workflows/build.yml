@@ -1,0 +1,178 @@
+name: Build and release Vesper Veil
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop]
+permissions:
+  contents: read
+
+concurrency:
+  group: vesper-veil-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x86_64
+            bundle: build/VesperVeil.ayplug
+            qt-host: linux
+            qt-arch: linux_gcc_64
+            sdk-example: sdk-build/examples/Trim.ayplug
+          - os: windows-2022
+            target: windows-x86_64
+            bundle: build/Release/VesperVeil.ayplug
+            qt-host: windows
+            qt-arch: win64_msvc2022_64
+            sdk-example: sdk-build/examples/Release/Trim.ayplug
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: Nyan33/ayaori-plugin-sdk
+          ref: 12a94ca7a45fdad83fcd5638ef783a53709d3899
+          path: sdk
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgl1-mesa-dev libxkbcommon-dev libegl-dev
+      - id: qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+        with:
+          version: '6.8.3'
+          host: ${{ matrix.qt-host }}
+          arch: ${{ matrix.qt-arch }}
+          cache: false
+      - id: version
+        shell: bash
+        run: echo "value=$(python tools/pack.py --version)" >> "$GITHUB_OUTPUT"
+      - name: Compile, test and package
+        shell: pwsh
+        env:
+          QT_ROOT: ${{ steps.qt.outputs.qt-root-dir }}
+          TARGET: ${{ matrix.target }}
+          BUNDLE: ${{ matrix.bundle }}
+          SDK_EXAMPLE: ${{ matrix.sdk-example }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsWindows) {
+            $platform = @('-G', 'Visual Studio 17 2022', '-A', 'x64')
+          } else {
+            $platform = @('-G', 'Ninja')
+          }
+          $dest = "$PWD/sdk-local"
+          cmake -S sdk -B sdk-build @platform -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF --install-prefix "$dest"
+          cmake --build sdk-build --config Release --target install --parallel 3
+          cmake -S . -B build @platform -DCMAKE_BUILD_TYPE=Release "-DAyaoriSDK_DIR=$dest/lib/cmake/AyaoriSDK" "-DCMAKE_PREFIX_PATH=$env:QT_ROOT"
+          cmake --build build --config Release --parallel 3
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $cli = "$dest/bin/ayplug$(if ($IsWindows) { '.exe' })"
+          python tools/presets.py $cli $env:BUNDLE $env:SDK_EXAMPLE
+          python tools/pack.py $env:BUNDLE dist
+          if ($IsLinux) {
+            python -m zipfile -e "dist/VesperVeil-$env:VERSION-$env:TARGET.zip" qa-unpacked
+            $env:QT_QPA_PLATFORM = 'offscreen'
+            build/tests/vesper_audio qa-unpacked/VesperVeil.ayplug/VesperVeil.so
+            build/tests/vesper_window qa-unpacked/VesperVeil.ayplug build/VesperVeilEditor.so build/VesperVeil.so
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: VesperVeil-${{ matrix.target }}
+          path: dist/VesperVeil-${{ steps.version.outputs.value }}-${{ matrix.target }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  windows-in-studio:
+    name: Native Qt MSVC editor and WAV in released Studio 1.0.2
+    runs-on: windows-2022
+    timeout-minutes: 10
+    needs: package
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: VesperVeil-windows-x86_64
+          path: qa-input
+      - name: Verify the exact packaged candidate and immutable Studio release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = python tools/pack.py --version
+          $pluginZip = "qa-input/VesperVeil-$version-windows-x86_64.zip"
+          $studioZip = 'qa-input/AyaoriStudio-1.0.2-windows-x86_64.zip'
+          (Get-FileHash $pluginZip).Hash.ToLowerInvariant() | Write-Host
+          Invoke-WebRequest 'https://github.com/Nyan33/ayaori/releases/download/v1.0.2/AyaoriStudio-1.0.2-windows-x86_64.zip' -OutFile $studioZip
+          if ((Get-FileHash $studioZip).Hash -ne '859a1733392d57b7ede2f047b3800c140655c54d4e7c93c49fc29e8538ac72b3') { throw 'Studio SHA-256 mismatch' }
+          Expand-Archive $pluginZip -DestinationPath qa-input/plugin
+          Expand-Archive $studioZip -DestinationPath qa-input/studio
+          $pkg = (Resolve-Path 'qa-input/plugin/VesperVeil.ayplug').Path.Replace([char]92, [char]47)
+          $m = Get-Content "$pkg/manifest.json" -Raw | ConvertFrom-Json
+          $ed = Get-Content "$pkg/editor.json" -Raw | ConvertFrom-Json
+          if ($m.id -ne 'org.ayaori.vesper-veil' -or $m.version -ne $version -or $m.target -ne 'windows-x86_64' -or $m.abi -ne 2 -or $ed.abi -ne 1 -or $ed.id -ne $m.id -or $m.module -ne 'VesperVeil.dll' -or $ed.module -ne 'VesperVeilEditor.dll' -or $ed.processorSha256 -ne $m.sha256) { throw 'Unexpected manifest or editor ABI' }
+          if ((Get-FileHash "$pkg/VesperVeil.dll").Hash -ne $m.sha256 -or (Get-FileHash "$pkg/VesperVeilEditor.dll").Hash -ne $ed.sha256) { throw 'Runtime SHA-256 mismatch' }
+          if ((Get-ChildItem "$pkg/Presets" -Filter '*.aypreset').Count -ne 16) { throw 'Factory inventory mismatch' }
+          $exe = @(Get-ChildItem qa-input/studio -Recurse -Filter AyaoriStudio.exe -File)
+          if ($exe.Length -ne 1) { throw 'Ambiguous Studio runtime' }
+          "VESPER_PACKAGE=$pkg", "VESPER_STUDIO=$($exe[0].FullName)" | Add-Content $env:GITHUB_ENV
+          Write-Host "Verified Windows $version DSP SHA-256 $($m.sha256), editor SHA-256 $($ed.sha256)."
+      - name: Exercise actual native window and export a nonzero WAV
+        shell: powershell
+        run: ./tools/windows-studio-ui.ps1 -Studio $env:VESPER_STUDIO -Bundle $env:VESPER_PACKAGE -Output qa-evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: VesperVeil-native-Windows-Studio-proof
+          path: qa-evidence/
+          if-no-files-found: warn
+
+  release:
+    name: Publish new version on main
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    needs: [package, windows-in-studio]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: VesperVeil-linux-x86_64
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: VesperVeil-windows-x86_64
+          path: dist
+      - name: Automatically tag and publish the tested Linux and Windows ZIPs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(python tools/pack.py --version)"
+          TAG="v${VERSION}"
+          LINUX="VesperVeil-${VERSION}-linux-x86_64.zip"
+          WINDOWS="VesperVeil-${VERSION}-windows-x86_64.zip"
+          test -f "dist/$LINUX"
+          test -f "dist/$WINDOWS"
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG already exists; not overwriting a published version."
+            exit 0
+          else
+            STATUS=$?
+            test "$STATUS" -eq 2
+          fi
+          (cd dist && sha256sum "$LINUX" "$WINDOWS" > SHA256SUMS.txt)
+          gh release create "$TAG" "dist/$LINUX" "dist/$WINDOWS" dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Vesper Veil $VERSION" --notes "A sampled chamber choir with silent syllable switches. Windows x64 (MSVC Qt) and Linux x86_64. Extract the entire .ayplug folder, then add its parent to Studio. VocalSet voice bank is CC BY 4.0; see CREDITS.md and notices. No source tree inside the installation ZIPs."
