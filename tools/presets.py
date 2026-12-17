@@ -40,7 +40,11 @@ def main():
     cli=args.sdk_cli.resolve()
     factory=root/'Presets'
     if args.write: factory.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory() as work:
+    # Use the already-authorized build volume. Windows runner TEMP can use
+    # an 8.3 alias (RUNNER~1), which the SDK correctly refuses as noncanonical.
+    # Keep path-validation intact and never stage files in that profile.
+    work_root=args.local_bundle.resolve().parent
+    with tempfile.TemporaryDirectory(prefix='vesper-presets-',dir=work_root) as work:
         w=Path(work)
         pkg=w/'VesperVeil.ayplug'
         shutil.copytree(args.local_bundle,pkg)
