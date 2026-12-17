@@ -119,7 +119,7 @@ jobs:
           $pkg = (Resolve-Path 'qa-input/plugin/VesperVeil.ayplug').Path.Replace([char]92, [char]47)
           $m = Get-Content "$pkg/manifest.json" -Raw | ConvertFrom-Json
           $ed = Get-Content "$pkg/editor.json" -Raw | ConvertFrom-Json
-          if ($m.id -ne 'org.ayaori.vesper-veil' -or $m.version -ne $version -or $m.target -ne 'windows-x86_64' -or $m.abi -ne 2 -or $ed.abi -ne 1 -or $ed.id -ne $m.id -or $m.module -ne 'VesperVeil.dll' -or $ed.module -ne 'VesperVeilEditor.dll' -or $ed.processorSha256 -ne $m.sha256) { throw 'Unexpected manifest or editor ABI' }
+          if ($m.id -ne 'org.ayaori.vesperveil' -or $m.version -ne $version -or $m.target -ne 'windows-x86_64' -or $m.abi -ne 2 -or $ed.abi -ne 1 -or $ed.id -ne $m.id -or $m.module -ne 'VesperVeil.dll' -or $ed.module -ne 'VesperVeilEditor.dll' -or $ed.processorSha256 -ne $m.sha256) { throw 'Unexpected manifest or editor ABI' }
           if ((Get-FileHash "$pkg/VesperVeil.dll").Hash -ne $m.sha256 -or (Get-FileHash "$pkg/VesperVeilEditor.dll").Hash -ne $ed.sha256) { throw 'Runtime SHA-256 mismatch' }
           if ((Get-ChildItem "$pkg/Presets" -Filter '*.aypreset').Count -ne 16) { throw 'Factory inventory mismatch' }
           $exe = @(Get-ChildItem qa-input/studio -Recurse -Filter AyaoriStudio.exe -File)
